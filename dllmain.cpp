@@ -173,25 +173,28 @@ static void SampleScript() {
 
     if (fopen_s(&fp, scriptPath.c_str(), "r") == 0 && fp) {
 
+        MessageBox(
+            NULL,
+            L"Script file found. Attempting to run.",
+            L"NppPython",
+			MB_OK | MB_ICONINFORMATION
+        );
+
         PyRun_SimpleFile(fp, scriptPath.c_str());
         
-        if (PyErr_Occurred()) {
-            PyErr_Print();
-        }
-
         fclose(fp);
     }
 
     else {
 
-        PyRun_SimpleString(
-            "import npp\n"
-            "npp.editor_set_text('# NppPython running on Python 3.1x!')"
+        MessageBox(
+            NULL,
+            L"Script not found. Running fallback.",
+            L"NppPython",
+			MB_OK | MB_ICONERROR
         );
 
-		if (PyErr_Occurred()) {
-			PyErr_Print();
-		}
+        PyRun_SimpleString("import app\nnpp.editor_set_text('fallback ran')");
 
     }
 
