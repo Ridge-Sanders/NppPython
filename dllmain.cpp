@@ -267,8 +267,6 @@ extern "C" {
         gScintillaSecondWindow = data._scintillaSecondHandle;
 
 		// Initialize Python interpreter
-        PyImport_AppendInittab("npp", PyInit_npp);
-
         if (PyImport_AppendInittab("npp", PyInit_npp) == -1) {
             MessageBox(
                 NULL,
@@ -277,12 +275,12 @@ extern "C" {
 				MB_OK | MB_ICONERROR
             );
         }
-
-		// Set DLL directory to Python installation to ensure it can find the Python DLLs
-		SetDllDirectory(L"C:\\Users\\ridge\\AppData\\Local\\Programs\\Python\\Python314");
-
+        		
 		PyStatus status; // For checking Python initialization status
 		PyConfig config; // Python configuration struct
+
+        // Set DLL directory to Python installation to ensure it can find the Python DLLs
+        SetDllDirectory(L"C:\\Users\\ridge\\AppData\\Local\\Programs\\Python\\Python314");
 
         PyConfig_InitPythonConfig(&config);
 
