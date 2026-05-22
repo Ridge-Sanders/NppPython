@@ -1,4 +1,6 @@
 #include <windows.h>
+#include <ShlObj.h>
+#include <objbase.h>
 #include <string>
 #include <vector>
 #define PY_SSIZE_T_CLEAN                    /* Define PY_SSIZE_T_CLEAN before including Python.h 
@@ -13,8 +15,10 @@
 
 
 #pragma comment(lib, "User32.lib")          // Link against User32.lib for Windows API functions
+#pragma comment(lib, "Shell32.lib")
+#pragma comment(lib, "Ole32.lib")
 
-#define NPP_MENU_COUNT 3                    /* Number of static menu items we define in the plugin (e.g., 
+#define NPP_MENU_COUNT 4                    /* Number of static menu items we define in the plugin (e.g., 
                                                Sample Script, CRC32 Converter, Debug Callbacks) */
 #define MAX_SCRIPT_COMMANDS 64              // Maximum number of user scripts that can be added to the menu
 
@@ -46,6 +50,13 @@ struct NppData {
     HWND _scintillaSecondHandle;
 };
 
+// Structure to represent a user script and its associated menu item information
+struct ScriptEntry {
+    std::wstring name;
+    std::wstring path;
+    bool showInContextMenu;
+};
+
 HWND gNppWindow = NULL;                 // Global handle for the Notepad++ main window
 HWND gScintillaWindow = NULL;           // Global handle for the main Scintilla editor window
 HWND gScintillaSecondWindow = NULL;     // Global handle for the secondary Scintilla editor window (if open)
@@ -54,16 +65,47 @@ HWND gScintillaSecondWindow = NULL;     // Global handle for the secondary Scint
 // We initialize it with a fixed size based on NPP_MENU_COUNT.
 std::vector<FuncItem> gPluginMenuItems(NPP_MENU_COUNT);
 
-// Structure to represent a user script and its associated menu item information
-struct ScriptEntry {
-    std::wstring name;
-    std::wstring path;
-    bool showInContextMenu;
-};
-
 // Global list to hold user scripts and their associated menu items.
 std::vector<ScriptEntry> gUserScripts;
 std::vector<FuncItem> gScriptMenuItems;
+
+// Get the path to the config.ini
+std::wstring GetIniPath() {
+
+    wchar_t configDir[MAX_PATH] = { 0 };
+
+    // Ask Notepad++ for the plugin config directory at runtime
+    SendMessage(
+        gNppWindow,
+        NPPM_GETPLUGINSCONFIGDIR,
+        MAX_PATH,
+        (LPARAM)configDir
+    );
+
+    // Append our INI filename
+    return std::wstring(configDir) + L"\\NppPython.ini";
+}
+
+// Get the path to the script directory
+std::wstring GetScriptsPath() {
+
+    std::wstring iniPath = GetIniPath();
+
+    wchar_t scriptsPath[MAX_PATH] = { 0 };
+
+    // Read ScriptsPath from [NppPython] section
+    GetPrivateProfileString(
+        L"NppPython",       // section
+        L"ScriptsPath",     // key    
+        L"",                // default if not found
+        scriptsPath,        // output buffer
+        MAX_PATH,           // buffer size
+        iniPath.c_str()     // INI file location
+    );
+
+    return std::wstring(scriptsPath);
+
+}
 
 // Function to load user scripts from a predefined directory.
 void LoadScripts() {
@@ -101,6 +143,50 @@ void LoadScripts() {
 
         FindClose(hFind);
     }
+}
+
+void SetScriptsPath() {
+
+    CoInitialize(NULL);
+
+    BROWSEINFO bi = { 0 };
+    bi.hwndOwner = gNppWindow;
+    bi.lpszTitle = L"Select NppPython Scripts Folder";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+
+    // Open the folder browser dialog
+    LPITEMIDLIST pidl = SHBrowseForFolder(&bi);
+
+    if (pidl != NULL) {
+
+        wchar_t selectedPath[MAX_PATH] = { 0 };
+
+        // Convert the selection to a readable path
+        if (SHGetPathFromIDList(pidl, selectedPath)) {
+
+            // Write it to our INI
+            WritePrivateProfileString(
+                L"NppPython",
+                L"ScriptsPath",
+                selectedPath,
+                GetIniPath().c_str()
+            );
+
+            MessageBox(
+                gNppWindow,
+                (std::wstring(L"Scripts path set to:\n") + selectedPath).c_str(),
+                L"NppPython",
+                MB_OK | MB_ICONINFORMATION
+            );
+
+        }
+
+        // Free the item ID list
+        CoTaskMemFree(pidl);
+    }
+
+    CoUninitialize();
+
 }
 
 // Python-exposed function to set the text of the current editor. 
@@ -171,31 +257,32 @@ static void SampleScript() {
 
     FILE* fp = nullptr;
 
-    if (fopen_s(&fp, scriptPath.c_str(), "r") == 0 && fp) {
+    if (fopen_s(&fp, scriptPath.c_str(), "r") != 0 || !fp) {
 
         MessageBox(
             NULL,
-            L"Script file found. Attempting to run.",
-            L"NppPython",
-			MB_OK | MB_ICONINFORMATION
-        );
-
-        PyRun_SimpleFile(fp, scriptPath.c_str());
-        
-        fclose(fp);
-    }
-
-    else {
-
-        MessageBox(
-            NULL,
-            L"Script not found. Running fallback.",
+            L"Script not found.",
             L"NppPython",
 			MB_OK | MB_ICONERROR
         );
+        
+        return;
+    }
 
-        PyRun_SimpleString("import app\nnpp.editor_set_text('fallback ran')");
+	// Read entire file into a string and execute it using PyRun_SimpleString
+	fseek(fp, 0, SEEK_END);
+	long fileSize = ftell(fp);
+    rewind(fp);
 
+	std::string source(fileSize, '\0');
+    fread(&source[0], 1, fileSize, fp);
+    fclose(fp);
+
+    PyRun_SimpleString(source.c_str());
+
+    // Handle errors
+    if (PyErr_Occurred()) {
+        PyErr_Print();
     }
 
 }
@@ -208,28 +295,31 @@ static void RunCRC32ConversionScript() {
 
 	FILE* fp = nullptr;
 
-    if (fopen_s(&fp, scriptPath.c_str(), "r") == 0 && fp) {
+    if (fopen_s(&fp, scriptPath.c_str(), "r") != 0 || !fp) {
 
-        PyRun_SimpleFile(fp, scriptPath.c_str());
+        MessageBox(
+            NULL, 
+            L"Script Not Found.", 
+            L"NppPython", 
+            MB_OK | MB_ICONERROR
+        );
 
-        if (PyErr_Occurred()) {
-            PyErr_Print();
-        }
-
-        fclose(fp);
+        return;
     }
-    else {
 
-		PyRun_SimpleString(
-			"import npp\n"
-			"npp.editor_set_text('# CRC32 Converter Script Not Found!')"
-		);
+    fseek(fp, 0, SEEK_END);
+    long fileSize = ftell(fp);
+    rewind(fp);
 
-		if (PyErr_Occurred()) {
-			PyErr_Print();
-		}
+    std::string source(fileSize, '\0');
+    fread(&source[0], 1, fileSize, fp);
+    fclose(fp);
 
-	}
+    PyRun_SimpleString(source.c_str());
+
+    if (PyErr_Occurred()) {
+        PyErr_Print();
+    }
 
 }
 
@@ -379,6 +469,12 @@ extern "C" {
 		gPluginMenuItems[2]._pFunc = DebugCallBacks;
         gPluginMenuItems[2]._init2Check = false;
 		gPluginMenuItems[2]._pShKey = nullptr;
+
+        wcscpy_s(gPluginMenuItems[3]._itemName, L"Set Scripts Path...");
+
+        gPluginMenuItems[3]._pFunc = SetScriptsPath;
+        gPluginMenuItems[3]._init2Check = false;
+        gPluginMenuItems[3]._pShKey = nullptr;
 
         return gPluginMenuItems.data();
     }
