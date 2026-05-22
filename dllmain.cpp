@@ -22,6 +22,8 @@
                                                Sample Script, CRC32 Converter, Debug Callbacks) */
 #define MAX_SCRIPT_COMMANDS 64              // Maximum number of user scripts that can be added to the menu
 
+                                               // Module initialization function. 
+                                               // This is called when the module is imported in Python.
 // Structure to represent a shortcut key combination,
 struct ShortcutKey {
     bool  _isCtrl;
@@ -60,6 +62,46 @@ struct ScriptEntry {
 HWND gNppWindow = NULL;                 // Global handle for the Notepad++ main window
 HWND gScintillaWindow = NULL;           // Global handle for the main Scintilla editor window
 HWND gScintillaSecondWindow = NULL;     // Global handle for the secondary Scintilla editor window (if open)
+
+// Define the methods that will be exposed to Python. 
+// Each entry corresponds to a function that can be called from Python scripts.
+static PyMethodDef NppMethods[] = {
+
+    {
+        "editor_set_text",
+        npp_editor_set_text,
+        METH_VARARGS,
+        "Overwrites document with string."
+    },
+
+    {
+        "editor_replace_selection",
+        npp_editor_replace_selection,
+		METH_VARARGS,
+		"Replaces current selection with string."
+    },
+
+    {
+        "editor_get_text",
+        NULL,
+		METH_VARARGS,
+        "Gets the selected text."
+    },
+
+    {
+        NULL,
+        NULL,
+        0,
+        NULL
+    }
+
+};
+
+// Define the module that will be imported in Python.
+static struct PyModuleDef nppModuleDef = {
+    PyModuleDef_HEAD_INIT,
+    "npp", "Notepad++ Python Integration", -1, NppMethods
+};
 
 // Global list to hold plugin menu items. 
 // We initialize it with a fixed size based on NPP_MENU_COUNT.
@@ -107,8 +149,13 @@ std::wstring GetScriptsPath() {
 
 }
 
+// Initialization function for the Python module. This is called when the module is imported in Python.
+PyMODINIT_FUNC PyInit_npp(void) {
+    return PyModule_Create(&nppModuleDef);
+}
+
 // Function to load user scripts from a predefined directory.
-void LoadScripts() {
+static void LoadScripts() {
 
     gUserScripts.clear();
 
@@ -145,7 +192,7 @@ void LoadScripts() {
     }
 }
 
-void SetScriptsPath() {
+static void SetScriptsPath() {
 
     CoInitialize(NULL);
 
@@ -187,67 +234,6 @@ void SetScriptsPath() {
 
     CoUninitialize();
 
-}
-
-// Python-exposed function to set the text of the current editor. 
-// This function can be called from Python scripts to modify the editor's content.
-static PyObject* npp_editor_set_text(PyObject* self, PyObject* args) {
-
-    const char* text;
-    
-	if (!PyArg_ParseTuple(args, "s", &text)) {
-		return NULL; // Invalid arguments
-	}
-
-    int which = 0; // 0 for main editor, 1 for secondary
-
-    SendMessage(gNppWindow, NPPM_GETCURRENTSCINTILLA, 0, (LPARAM)&which);
-
-    // Determine which editor to target based on the current active editor
-    HWND targetScintilla
-        = (which == 0)
-        ? gScintillaWindow
-        : gScintillaSecondWindow;
-
-    // Send the SCI_SETTEXT message to the target Scintilla editor to set its text
-    if (targetScintilla) {
-        SendMessage(targetScintilla, SCI_SETTEXT, 0, (LPARAM)text);
-    }
-
-	// Return None to indicate successful completion of the function
-    Py_RETURN_NONE;
-}
-
-// Define the methods that will be exposed to Python. 
-// Each entry corresponds to a function that can be called from Python scripts.
-static PyMethodDef NppMethods[] = {
-
-    {
-        "editor_set_text", 
-        npp_editor_set_text, 
-        METH_VARARGS,
-        "Overwrites document with string."
-    },
-
-    { 
-        NULL, 
-        NULL, 
-        0, 
-        NULL 
-    }
-
-};
-
-// Define the module that will be imported in Python.
-static struct PyModuleDef nppModuleDef = {
-    PyModuleDef_HEAD_INIT, 
-    "npp", "Notepad++ Python Integration", -1, NppMethods
-};
-
-// Module initialization function. 
-// This is called when the module is imported in Python.
-PyMODINIT_FUNC PyInit_npp(void) {
-    return PyModule_Create(&nppModuleDef);
 }
 
 // Custom function to load and execute a Python script from a file path
@@ -345,6 +331,97 @@ static void DebugCallBacks() {
 	if (PyErr_Occurred()) {           // Check for any Python errors and print them if they occurred
 		PyErr_Print();
 	}
+}
+
+// Python-exposed function to get the currently selected text in the editor.
+static PyObject* npp_editor_get_text(PyObject* self, PyObject* args) {
+
+	int which = 0; // 0 for main editor, 1 for secondary
+
+	SendMessage(gNppWindow, NPPM_GETCURRENTSCINTILLA, 0, (LPARAM)&which);
+
+	// Determine which editor to target based on the current active editor
+	HWND targetScintilla
+		= (which == 0)
+		? gScintillaWindow
+		: gScintillaSecondWindow;
+
+	if (targetScintilla) {
+
+		// Get the length of the selected text
+		int length = SendMessage(targetScintilla, SCI_GETSELTEXT, 0, 0);
+
+		if (length > 0) {
+
+			// Allocate a buffer to hold the selected text
+			std::vector<char> buffer(length + 1); // +1 for null terminator
+
+			// Get the selected text into the buffer
+			SendMessage(targetScintilla, SCI_GETSELTEXT, 0, (LPARAM)buffer.data());
+
+			// Return the selected text as a Python string
+			return Py_BuildValue("s", buffer.data());
+		}
+	}
+
+	Py_RETURN_NONE; // Return None if no text is selected or if an error occurs
+}
+
+// Python-exposed function to set the text of the current editor. 
+// This function can be called from Python scripts to modify the editor's content.
+static PyObject* npp_editor_set_text(PyObject* self, PyObject* args) {
+
+    const char* text;
+
+    if (!PyArg_ParseTuple(args, "s", &text)) {
+        return NULL; // Invalid arguments
+    }
+
+    int which = 0; // 0 for main editor, 1 for secondary
+
+    SendMessage(gNppWindow, NPPM_GETCURRENTSCINTILLA, 0, (LPARAM)&which);
+
+    // Determine which editor to target based on the current active editor
+    HWND targetScintilla
+        = (which == 0)
+        ? gScintillaWindow
+        : gScintillaSecondWindow;
+
+    // Send the SCI_SETTEXT message to the target Scintilla editor to set its text
+    if (targetScintilla) {
+        SendMessage(targetScintilla, SCI_SETTEXT, 0, (LPARAM)text);
+    }
+
+    // Return None to indicate successful completion of the function
+    Py_RETURN_NONE;
+}
+
+// Python-exposed function to replace the current selection in the editor with the provided text.
+static PyObject* npp_editor_replace_selection(PyObject* self, PyObject* args) {
+
+	const char* text;
+
+	if (!PyArg_ParseTuple(args, "s", &text)) {
+		return NULL; // Invalid arguments
+	}
+
+	int which = 0; // 0 for main editor, 1 for secondary
+
+	SendMessage(gNppWindow, NPPM_GETCURRENTSCINTILLA, 0, (LPARAM)&which);
+
+	// Determine which editor to target based on the current active editor
+	HWND targetScintilla
+		= (which == 0)
+		? gScintillaWindow
+		: gScintillaSecondWindow;
+
+	// Send the SCI_REPLACESEL message to the target Scintilla editor to replace the current selection with the provided text
+	if (targetScintilla) {
+		SendMessage(targetScintilla, SCI_REPLACESEL, 0, (LPARAM)text);
+	}
+
+	// Return None to indicate successful completion of the function
+	Py_RETURN_NONE;
 }
 
 // Notepad++ plugin entry points. These functions are called 
