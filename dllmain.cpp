@@ -191,12 +191,27 @@ static void SampleScript() {
 	// Build the full script path dynamically
 	std::wstring wScriptPath = scriptsDir + L"\\sample.py";
 
-	// Convert to narrow string for fopen_s
+	//
 	std::string scriptPath(wScriptPath.begin(), wScriptPath.end());
 
-	FILE* fp = nullptr;
+	// DEBUG
+	MessageBox(
+		gNppWindow,
+		scriptsDir.empty() ? L"Path is empty!" : scriptsDir.c_str(),
+		L"Scripts Dir",
+		MB_OK
+	);
 
-	// Read entire file into a string and execute it using PyRun_SimpleString
+	FILE* fp = nullptr;
+	if (fopen_s(&fp, scriptPath.c_str(), "r") != 0 || !fp) {
+		MessageBox(
+			gNppWindow,
+			L"sample.py not found in confiured scripts folder",
+			L"NppPython",
+			MB_OK | MB_ICONERROR
+		);
+	}
+
 	fseek(fp, 0, SEEK_END);
 	long fileSize = ftell(fp);
 	rewind(fp);
@@ -207,7 +222,6 @@ static void SampleScript() {
 
 	PyRun_SimpleString(source.c_str());
 
-	// Handle errors
 	if (PyErr_Occurred()) {
 		PyErr_Print();
 	}
@@ -217,8 +231,21 @@ static void SampleScript() {
 // , e.g., a CRC32 converter
 static void ConvertPlaintextToCRC32Script() {
 
-	std::string scriptPath = "C:\\Program Files\\Notepad++\\plugins\\NppPython\\scripts\\crc32_converter.py";
+	std::wstring scriptsDir = GetScriptsPath();
 
+	if (scriptsDir.empty()) {
+		MessageBox(
+			gNppWindow,
+			L"There are no scripts in the set directory.",
+			L"NppPython",
+			MB_OK | MB_ICONWARNING
+		);
+	}
+
+	std::wstring wScriptPath = scriptsDir + L"\\crc32_converter.py";
+
+	std::string scriptPath(wScriptPath.begin(), wScriptPath.end());
+	
 	FILE* fp = nullptr;
 
 	if (fopen_s(&fp, scriptPath.c_str(), "r") != 0 || !fp) {
@@ -497,7 +524,7 @@ extern "C" {
 
 	// This function is called by Notepad++ to retrieve the plugin's name.
 	__declspec(dllexport) const wchar_t* getName() {
-		return L"NppPython";
+		return L"NppPython (3.14+)";
 	}
 
 	// This function is called by Notepad++ to retrieve the plugin's menu items.
